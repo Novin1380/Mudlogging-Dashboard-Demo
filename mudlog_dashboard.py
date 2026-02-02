@@ -2,6 +2,7 @@ import streamlit as st
 import pandas as pd
 import plotly.graph_objects as go
 import numpy as np
+from pathlib import Path
 
 st.set_page_config(
     layout="wide",
@@ -23,13 +24,29 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
-
+@st.cache_data
 def load_data() -> pd.DataFrame:
     """Load mud logging data from Excel file."""
-    try:
-        df = pd.read_excel("out/MUD_LOG_1_MAIN.xlsx", engine='openpyxl')
-    except FileNotFoundError:
-        df = pd.read_excel("MUD_LOG_1_MAIN.xlsx", engine='openpyxl')
+    # Use Path for cross-platform compatibility (important for Streamlit Cloud)
+    base_path = Path(__file__).parent
+    
+    # Try different possible locations for the Excel file
+    file_paths = [
+        base_path / "out" / "MUD_LOG_1_MAIN.xlsx",
+        base_path / "MUD_LOG_1_MAIN.xlsx",
+    ]
+    
+    df = None
+    for file_path in file_paths:
+        if file_path.exists():
+            df = pd.read_excel(file_path, engine='openpyxl')
+            break
+    
+    if df is None:
+        raise FileNotFoundError(
+            f"Could not find MUD_LOG_1_MAIN.xlsx in any of these locations: "
+            f"{[str(p) for p in file_paths]}"
+        )
     
     # Replace -999.25 (null) with NaN
     df = df.replace(-999.25, np.nan)
