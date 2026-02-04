@@ -2,7 +2,6 @@ import streamlit as st
 import pandas as pd
 import plotly.graph_objects as go
 import numpy as np
-from pathlib import Path
 
 st.set_page_config(
     layout="wide",
@@ -24,33 +23,38 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
-@st.cache_data
+
 def load_data() -> pd.DataFrame:
     """Load mud logging data from Excel file."""
-    # Use Path for cross-platform compatibility (important for Streamlit Cloud)
-    base_path = Path(__file__).parent
-    
-    # Try different possible locations for the Excel file
-    file_paths = [
-        base_path / "out" / "MUD_LOG_1_MAIN.xlsx",
-        base_path / "MUD_LOG_1_MAIN.xlsx",
-    ]
-    
-    df = None
-    for file_path in file_paths:
-        if file_path.exists():
-            df = pd.read_excel(file_path, engine='openpyxl')
-            break
-    
-    if df is None:
-        raise FileNotFoundError(
-            f"Could not find MUD_LOG_1_MAIN.xlsx in any of these locations: "
-            f"{[str(p) for p in file_paths]}"
-        )
+    try:
+        df = pd.read_excel("out/MUD_LOG_1_MAIN.xlsx", engine='openpyxl')
+    except FileNotFoundError:
+        df = pd.read_excel("MUD_LOG_1_MAIN.xlsx", engine='openpyxl')
     
     # Replace -999.25 (null) with NaN
     df = df.replace(-999.25, np.nan)
     return df
+
+
+def get_display_mode(zoom_percent: float) -> tuple:
+    """
+    Determine chart display mode based on zoom percentage.
+    
+    Args:
+        zoom_percent: 0-100, where 0 = no zoom (full range), 100 = max zoom
+    
+    Returns:
+        tuple: (mode, marker_size) for plotly scatter
+        - zoom < 20%: lines only
+        - 20% <= zoom < 60%: lines + markers
+        - zoom >= 60%: markers only
+    """
+    if zoom_percent < 20:
+        return 'lines', 0
+    elif zoom_percent < 60:
+        return 'lines+markers', 3
+    else:
+        return 'markers', 4
 
 
 def create_chart(
@@ -58,10 +62,17 @@ def create_chart(
     depth_col: str,
     param_cols: list,
     colors: list,
-    title: str
+    title: str,
+    zoom_percent: float = 0
 ) -> go.Figure:
-
+    """
+    Create a vertical line chart with depth on Y-axis (inverted).
+    Display mode changes based on zoom level.
+    """
     fig = go.Figure()
+    
+    # Get display mode based on zoom
+    mode, marker_size = get_display_mode(zoom_percent)
     
     for col, color in zip(param_cols, colors):
         if col in df.columns:
@@ -69,16 +80,23 @@ def create_chart(
             x_data = df.loc[valid_mask, col]
             y_data = df.loc[valid_mask, depth_col]
             
-            fig.add_trace(go.Scatter(
+            # Configure trace based on mode
+            trace_config = dict(
                 x=x_data,
                 y=y_data,
-                mode='lines',
+                mode=mode,
                 name=col.strip(),
                 line=dict(color=color, width=1.5),
                 hovertemplate=f'<b>{col.strip()}</b><br>' +
                               'Value: %{x:.2f}<br>' +
                               'Depth: %{y:.1f} m<extra></extra>'
-            ))
+            )
+            
+            # Add marker config if needed
+            if marker_size > 0:
+                trace_config['marker'] = dict(size=marker_size, color=color)
+            
+            fig.add_trace(go.Scatter(**trace_config))
     
     fig.update_layout(
         title=dict(
@@ -133,12 +151,15 @@ def main():
         st.stop()
     
     ## Sidebar Section Definition
+    zoom_percent = 0  # Default: no zoom
+    
     with st.sidebar:
         st.subheader("Depth Filter")
         
         if 'DEPT' in df.columns:
             min_depth = float(df['DEPT'].min())
             max_depth = float(df['DEPT'].max())
+            total_range = max_depth - min_depth
             
             depth_range = st.slider(
                 "Select Depth Range (m)",
@@ -148,9 +169,15 @@ def main():
                 step=1.0
             )
             
+            # Calculate zoom percentage
+            selected_range = depth_range[1] - depth_range[0]
+            if total_range > 0:
+                zoom_percent = 100 - (selected_range / total_range * 100)
+            
             df = df[(df['DEPT'] >= depth_range[0]) & (df['DEPT'] <= depth_range[1])]
             
             st.metric("Records", f"{len(df):,}")
+            st.metric("Zoom", f"{zoom_percent:.0f}%")
     
     ## Chart configurations & parameters
     charts = [
@@ -190,7 +217,8 @@ def main():
                 df, 'DEPT',
                 chart['params'],
                 chart['colors'],
-                chart['title']
+                chart['title'],
+                zoom_percent
             )
             st.plotly_chart(fig, use_container_width=True, key=f'chart{i}')
 
